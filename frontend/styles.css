@@ -1849,3 +1849,96 @@ body {
         flex-direction: column;
     }
 }
+
+/* --------------------------------------------------------------------------
+   21. Tier 1-2 Polish: Toasts, Search Filter & Color-Coded Diff Viewer
+   -------------------------------------------------------------------------- */
+.toast-container {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    z-index: 9999;
+    max-width: 380px;
+}
+
+.toast {
+    padding: 0.85rem 1.15rem;
+    border-radius: var(--radius);
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid var(--border-subtle);
+    color: #f8fafc;
+    font-size: 0.85rem;
+    font-weight: 500;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(12px);
+    animation: toastIn 0.2s ease-out;
+}
+
+.toast.success { border-left: 4px solid #34d399; }
+.toast.error { border-left: 4px solid #f87171; }
+.toast.info { border-left: 4px solid #60a5fa; }
+
+@keyframes toastIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.filter-search {
+    padding: 0.48rem 0.8rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.84rem;
+    min-width: 210px;
+}
+
+.filter-search:focus {
+    outline: none;
+    border-color: var(--primary);
+}
+
+.findings-count-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.diff-viewer {
+    background: #111827;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.75rem 0;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.82rem;
+    overflow-x: auto;
+    line-height: 1.5;
+}
+
+.diff-line {
+    padding: 0.1rem 0.9rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.diff-line.add {
+    background: rgba(52, 211, 153, 0.14);
+    color: #6ee7b7;
+}
+
+.diff-line.del {
+    background: rgba(248, 113, 113, 0.14);
+    color: #fca5a5;
+}
+
+.diff-line.hunk {
+    color: #93c5fd;
+    background: rgba(59, 130, 246, 0.08);
+}
+
+.badge.status-fixed { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+.badge.status-acknowledged { background: rgba(96, 165, 250, 0.18); color: #93c5fd; }
+.badge.status-ignored { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }

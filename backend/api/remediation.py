@@ -95,3 +95,25 @@ async def get_verifications(proposal_id: str):
         )
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
+
+
+@router.get("/project/{project_id}")
+async def get_project_remediations(project_id: str):
+    """Get all remediation proposals and verification runs for a project."""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM remediation_proposals WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        )
+        proposals = [dict(row) for row in cursor.fetchall()]
+        cursor.execute(
+            "SELECT * FROM remediation_verifications WHERE project_id = ? ORDER BY created_at DESC",
+            (project_id,),
+        )
+        verifications = [dict(row) for row in cursor.fetchall()]
+        return {
+            "project_id": project_id,
+            "proposals": proposals,
+            "verifications": verifications,
+        }

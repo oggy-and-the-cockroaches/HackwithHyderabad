@@ -34,6 +34,10 @@ class LLMProvider(ABC):
         """Generate a JSON response from the LLM."""
         pass
 
+    def is_configured(self) -> bool:
+        """Return True when a live LLM endpoint or API key is configured."""
+        return False
+
 
 class GemmaProvider(LLMProvider):
     """Gemma Remediation Intelligence Provider supporting remote & local inference endpoints."""
@@ -54,6 +58,16 @@ class GemmaProvider(LLMProvider):
                 self._client = genai.Client(api_key=self.api_key)
             except Exception:
                 pass
+
+    def is_configured(self) -> bool:
+        """Return True if an inference endpoint or valid API key is present."""
+        return bool(
+            self.endpoint
+            or (
+                self.api_key
+                and self.api_key not in ("your_gemini_api_key_here", "your_gemma_api_key_here")
+            )
+        )
 
     def generate(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         system_instructions = (
@@ -205,18 +219,7 @@ Respond with JSON containing:
 """
         res = self.generate_json(prompt)
         if not isinstance(res, dict) or "error" in res or "patch_diff" not in res:
-            res = {
-                "finding_id": finding.get("id"),
-                "summary": f"Remediation patch proposal for {finding.get('title')}",
-                "root_cause": "Vulnerability identified during code audit",
-                "file_path": finding.get("file_path", ""),
-                "patch_diff": f"--- {finding.get('file_path')}\n+++ {finding.get('file_path')}\n# Fix applied for {finding.get('title')}",
-                "recommended_tests": ["test_remediation_regression"],
-                "expected_security_effect": "Remediates detected risk without side effects",
-                "limitations": "Ensure manual review of generated fix",
-                "model_provider": "gemma",
-                "model_identifier": self.model_name
-            }
+            res = self._build_deterministic_patch_fallback(finding, code_context)
         else:
             res["finding_id"] = finding.get("id")
             res["model_provider"] = "gemma"
@@ -224,6 +227,67 @@ Respond with JSON containing:
 
         AICacheService.put("propose_patch", code_context, finding, self.model_name, res)
         return res
+
+    def _build_deterministic_patch_fallback(self, finding: Dict[str, Any], code_context: str) -> Dict[str, Any]:
+        """Generate a real, minimal unified diff for common findings when Gemma is offline."""
+        file_path = finding.get("file_path", "")
+        title = finding.get("title", "Security Finding")
+        target_line = finding.get("line_number")
+        diff_body = ""
+        summary = f"Remediation patch proposal for {title}"
+        root_cause = finding.get("description") or "Vulnerability identified during static/config audit"
+        expected_effect = "Remediates detected risk using secure configuration/API"
+
+        raw_lines = [re.sub(r"^\d+:\s?", "", ln) for ln in (code_context or "").splitlines()]
+        replacements = [
+            (r"\bDEBUG\s*=\s*True\b", "DEBUG = False", "Disable debug mode in production configuration"),
+            (r"\bdebug\s*=\s*True\b", "debug=False", "Disable debug mode flag"),
+            (r"yaml\.load\(", "yaml.safe_load(", "Replace unsafe yaml.load with yaml.safe_load"),
+            (r"verify\s*=\s*False", "verify=True", "Enable TLS certificate verification"),
+            (r'allow_origins\s*=\s*\[\s*["\']\*["\']\s*\]', 'allow_origins=["http://localhost:3000"]', "Restrict wildcard CORS origins"),
+            (r"hashlib\.md5\(", "hashlib.sha256(", "Replace weak MD5 hash with SHA-256"),
+            (r"\beval\(", "ast.literal_eval(", "Replace unsafe eval() with ast.literal_eval()"),
+            (r"([A-Za-z_]*(?:PASSWORD|SECRET|API_KEY|TOKEN|KEY)[A-Za-z_]*)\s*=\s*['\"][^'\"]+['\"]", r'\1 = os.environ.get("\1", "")', "Move hardcoded secret to environment variable"),
+        ]
+
+        # Prioritize matching near the reported line number if available
+        candidate_lines = raw_lines
+        if target_line and code_context:
+            numbered = []
+            for ln in code_context.splitlines():
+                m = re.match(r"^(\d+):\s?(.*)$", ln)
+                if m:
+                    numbered.append((int(m.group(1)), m.group(2)))
+            numbered.sort(key=lambda pair: abs(pair[0] - int(target_line)))
+            if numbered:
+                candidate_lines = [pair[1] for pair in numbered]
+
+        for line in candidate_lines:
+            for pattern, repl, desc in replacements:
+                if re.search(pattern, line):
+                    patched_line = re.sub(pattern, repl, line, count=1)
+                    if patched_line != line:
+                        diff_body = f"--- a/{file_path}\n+++ b/{file_path}\n@@ -1,1 +1,1 @@\n-{line}\n+{patched_line}"
+                        summary = desc
+                        break
+            if diff_body:
+                break
+
+        if not diff_body:
+            diff_body = f"--- a/{file_path}\n+++ b/{file_path}\n# Manual review required for {title}"
+
+        return {
+            "finding_id": finding.get("id"),
+            "summary": summary,
+            "root_cause": root_cause,
+            "file_path": file_path,
+            "patch_diff": diff_body,
+            "recommended_tests": ["test_remediation_regression"],
+            "expected_security_effect": expected_effect,
+            "limitations": "Generated via deterministic fallback (configure GEMINI_API_KEY for live Gemma AI)",
+            "model_provider": "gemma",
+            "model_identifier": self.model_name,
+        }
 
     def suggest_regression_tests(self, finding: Dict[str, Any], patch_diff: str) -> List[str]:
         """Suggest regression test cases for a finding and proposed patch."""

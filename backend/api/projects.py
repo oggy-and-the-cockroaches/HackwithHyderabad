@@ -8,6 +8,7 @@ import aiofiles
 from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 
@@ -43,6 +44,56 @@ async def create_project(project: ProjectCreate):
         created_at=datetime.utcnow(),
         project_context=project.project_context
     )
+
+
+@router.post("/demo")
+async def create_demo_project():
+    """Create a pre-populated demo project from sample_vulnerable_app for instant evaluation."""
+    project_id = str(uuid.uuid4())
+    project_dir = get_project_dir(project_id)
+    project_dir.mkdir(parents=True, exist_ok=True)
+
+    sample_dir = Path(__file__).resolve().parents[2] / "sample_vulnerable_app"
+    files_copied = 0
+    if sample_dir.exists() and sample_dir.is_dir():
+        for item in sample_dir.rglob("*"):
+            if item.is_file() and "__pycache__" not in item.parts:
+                rel = item.relative_to(sample_dir)
+                dest = project_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, dest)
+                files_copied += 1
+    else:
+        # Fallback synthetic vulnerable demo app
+        (project_dir / "app.py").write_text(
+            "import os\nimport yaml\n\nDEBUG = True\nAPI_KEY = 'sk_live_demo_secret_123456'\n\n"
+            "def load_cfg(raw):\n    return yaml.load(raw, Loader=yaml.Loader)\n",
+            encoding="utf-8",
+        )
+        (project_dir / "requirements.txt").write_text("flask==2.0.1\nrequests==2.25.0\n", encoding="utf-8")
+        files_copied = 2
+
+    from backend.services.project_detector import detect_project
+    project_context = detect_project(str(project_dir))
+    project_name = "Sample Vulnerable App (Demo)"
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO projects (id, name, project_context)
+            VALUES (?, ?, ?)
+            """,
+            (project_id, project_name, json.dumps(project_context)),
+        )
+
+    return {
+        "id": project_id,
+        "name": project_name,
+        "project_context": project_context,
+        "files_copied": files_copied,
+        "message": "Demo project created successfully",
+    }
 
 
 @router.post("/{project_id}/upload")
@@ -329,9 +380,14 @@ async def get_file_content(project_id: str, file_path: str):
     }
 
 
+class FileUpdateRequest(BaseModel):
+    content: str
+
+
 @router.put("/{project_id}/files/{file_path:path}")
-async def update_file_content(project_id: str, file_path: str, content: str):
+async def update_file_content(project_id: str, file_path: str, payload: FileUpdateRequest):
     """Update file content (code editor save)."""
+    content = payload.content
     project_dir = get_project_dir(project_id)
 
     if not project_dir.exists():

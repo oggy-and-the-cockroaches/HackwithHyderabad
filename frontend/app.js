@@ -15,6 +15,18 @@ function $(id) {
     return document.getElementById(id);
 }
 
+function showToast(message, type = 'info') {
+    const container = $('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => {
+        toast.remove();
+    }, 4000);
+}
+
 function showSection(sectionName) {
     currentSection = sectionName;
     if (sectionName !== 'runtime' && runtimeRefreshInterval) {
@@ -58,6 +70,12 @@ function loadSectionData(sectionName) {
             break;
         case 'findings':
             loadFindings();
+            break;
+        case 'remediation':
+            loadProjectRemediations();
+            break;
+        case 'verification':
+            loadProjectVerifications();
             break;
         case 'editor':
             loadFileBrowser();
@@ -103,6 +121,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 showSection('projects');
             }
         });
+    }
+    const dashboardDemo = $('dashboard-demo-btn');
+    if (dashboardDemo) {
+        dashboardDemo.addEventListener('click', loadDemoProject);
+    }
+    const projectsDemo = $('projects-demo-btn');
+    if (projectsDemo) {
+        projectsDemo.addEventListener('click', loadDemoProject);
     }
 
     // Setup upload
@@ -248,6 +274,26 @@ function renderTechBadges(context) {
     ];
     if (techs.length === 0) return '<div class="project-tech"><span class="tech-badge">New</span></div>';
     return `<div class="project-tech">${techs.slice(0, 5).map(t => `<span class="tech-badge">${escapeHtml(t)}</span>`).join('')}${techs.length > 5 ? `<span class="tech-badge">+${techs.length - 5}</span>` : ''}</div>`;
+}
+
+async function loadDemoProject() {
+    try {
+        showToast('Loading sample vulnerable app...', 'info');
+        const response = await fetch(`${API_BASE}/projects/demo`, { method: 'POST' });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.detail || 'Failed to create demo project');
+        }
+        currentProjectId = data.id;
+        currentScanId = null;
+        currentScanProjectId = null;
+        showToast(`Loaded "${data.name}" (${data.files_copied} files). Starting scan...`, 'success');
+        await loadProjects();
+        await startScan(currentProjectId);
+    } catch (error) {
+        console.error('Demo load error:', error);
+        showToast(`Failed to load demo: ${error.message}`, 'error');
+    }
 }
 
 // Upload
@@ -506,13 +552,16 @@ async function loadFindings() {
 
     const category = $('filter-category').value;
     const severity = $('filter-severity').value;
+    const statusFilter = $('filter-status') ? $('filter-status').value : 'all';
+    const searchQuery = $('filter-search') ? $('filter-search').value.trim().toLowerCase() : '';
 
     try {
         const response = await fetch(`${API_BASE}/reports/scan/${requestedScanId}`);
         const report = await response.json();
         if (requestedProjectId !== currentProjectId || requestedScanId !== currentScanId) return;
 
-        let findings = report.findings || [];
+        const allFindings = report.findings || [];
+        let findings = allFindings;
 
         // Apply filters
         if (category !== 'all') {
@@ -520,6 +569,22 @@ async function loadFindings() {
         }
         if (severity !== 'all') {
             findings = findings.filter(f => f.severity === severity);
+        }
+        if (statusFilter !== 'all') {
+            findings = findings.filter(f => (f.status || 'open') === statusFilter);
+        }
+        if (searchQuery) {
+            findings = findings.filter(f =>
+                (f.title || '').toLowerCase().includes(searchQuery) ||
+                (f.file_path || '').toLowerCase().includes(searchQuery) ||
+                (f.description || '').toLowerCase().includes(searchQuery) ||
+                (f.evidence || '').toLowerCase().includes(searchQuery)
+            );
+        }
+
+        const countLabel = $('findings-count-label');
+        if (countLabel) {
+            countLabel.textContent = `Showing ${findings.length} of ${allFindings.length} finding(s)`;
         }
 
         renderFindings(findings);
@@ -555,8 +620,9 @@ function renderFindings(findings) {
                 <div class="finding-header">
                     <div class="finding-title">${escapeHtml(f.title)}</div>
                     <div class="finding-badges">
-                        <span class="badge ${f.severity}">${f.severity}</span>
-                        <span class="badge category">${f.category}</span>
+                        <span class="badge ${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
+                        <span class="badge category">${escapeHtml(f.category)}</span>
+                        ${f.status && f.status !== 'open' ? `<span class="badge status-${escapeHtml(f.status)}">${escapeHtml(f.status)}</span>` : ''}
                     </div>
                 </div>
                 ${f.description ? `<div class="finding-description">${escapeHtml(f.description)}</div>` : ''}
@@ -572,11 +638,11 @@ function renderFindings(findings) {
                 ${f.ai_explanation ? `<div class="finding-ai"><strong>AI Explanation:</strong><p>${escapeHtml(f.ai_explanation)}</p></div>` : ''}
                 ${f.suggested_fix ? `<div class="finding-fix"><strong>Suggested Fix:</strong><pre>${escapeHtml(f.suggested_fix)}</pre></div>` : ''}
                 <div class="finding-actions">
-                    <button class="btn btn-sm btn-secondary" onclick="openFile('${f.file_path}', ${f.line_number})">Open File</button>
-                    <button class="btn btn-sm btn-primary" onclick="generateGemmaFix('${f.id}')" style="background:#89b4fa; color:#11111b;">🤖 Propose Patch</button>
-                    <button class="btn btn-sm btn-secondary" onclick="acknowledgeFinding('${f.id}')">Acknowledge</button>
-                    <button class="btn btn-sm btn-secondary" onclick="markFixed('${f.id}')">Mark Fixed</button>
-                    <button class="btn btn-sm btn-secondary" onclick="ignoreFinding('${f.id}')">Ignore</button>
+                    ${f.file_path ? `<button class="btn btn-sm btn-secondary open-file-btn" data-file-path="${escapeHtml(f.file_path)}" data-line="${f.line_number || ''}">Open File</button>` : ''}
+                    <button class="btn btn-sm btn-primary" onclick="generateGemmaFix('${escapeHtml(f.id)}')" style="background:#89b4fa; color:#11111b;">🤖 Propose Patch</button>
+                    <button class="btn btn-sm btn-secondary" onclick="acknowledgeFinding('${escapeHtml(f.id)}')">Acknowledge</button>
+                    <button class="btn btn-sm btn-secondary" onclick="markFixed('${escapeHtml(f.id)}')">Mark Fixed</button>
+                    <button class="btn btn-sm btn-secondary" onclick="ignoreFinding('${escapeHtml(f.id)}')">Ignore</button>
                 </div>
             </div>
         `).join('');
@@ -584,17 +650,36 @@ function renderFindings(findings) {
     });
 
     container.innerHTML = html;
+    container.querySelectorAll('.open-file-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const path = btn.dataset.filePath;
+            const line = btn.dataset.line ? parseInt(btn.dataset.line, 10) : null;
+            openFile(path, line);
+        });
+    });
 }
 
 function setupFilters() {
     const categoryFilter = $('filter-category');
     const severityFilter = $('filter-severity');
+    const statusFilter = $('filter-status');
+    const searchInput = $('filter-search');
 
     if (categoryFilter) {
         categoryFilter.addEventListener('change', loadFindings);
     }
     if (severityFilter) {
         severityFilter.addEventListener('change', loadFindings);
+    }
+    if (statusFilter) {
+        statusFilter.addEventListener('change', loadFindings);
+    }
+    if (searchInput) {
+        let searchTimer = null;
+        searchInput.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(loadFindings, 200);
+        });
     }
 }
 
@@ -655,33 +740,41 @@ async function loadDirectory(path) {
 async function openFile(filePath, lineNumber) {
     if (!currentProjectId) return;
 
+    if (currentSection !== 'editor') {
+        showSection('editor');
+    }
+
     try {
         const response = await fetch(`${API_BASE}/projects/${currentProjectId}/files/${encodeURIComponent(filePath)}`);
         const data = await response.json();
-
-        $('editor-file-path').textContent = filePath;
-        $('code-editor').value = data.content;
-        $('code-editor').disabled = false;
-        $('editor-save-btn').disabled = false;
-
-        // Highlight line if specified
-        if (lineNumber) {
-            const lines = data.content.split('\n');
-            const start = Math.max(0, lineNumber - 5);
-            const end = Math.min(lines.length, lineNumber + 5);
-            const highlighted = lines.slice(start, end).map((line, i) => {
-                const lineNum = start + i + 1;
-                return lineNum === lineNumber ? `> ${line}` : `  ${line}`;
-            }).join('\n');
-            $('code-editor').value = highlighted;
+        if (!response.ok) {
+            throw new Error(data.detail || 'Failed to load file');
         }
 
-        // Store current file path for save
-        $('code-editor').dataset.filePath = filePath;
+        const editor = $('code-editor');
+        $('editor-file-path').textContent = lineNumber ? `${filePath} (Line ${lineNumber})` : filePath;
+        editor.value = data.content;
+        editor.disabled = false;
+        $('editor-save-btn').disabled = false;
+        editor.dataset.filePath = filePath;
 
+        // Jump to and select the target line without modifying file content
+        if (lineNumber && lineNumber > 0) {
+            const lines = data.content.split('\n');
+            const targetIdx = Math.min(lineNumber - 1, lines.length - 1);
+            let charOffset = 0;
+            for (let i = 0; i < targetIdx; i++) {
+                charOffset += lines[i].length + 1;
+            }
+            const lineLen = lines[targetIdx] ? lines[targetIdx].length : 0;
+            editor.focus();
+            editor.setSelectionRange(charOffset, charOffset + lineLen);
+            const approxLineHeight = 20;
+            editor.scrollTop = Math.max(0, (targetIdx - 4) * approxLineHeight);
+        }
     } catch (e) {
         console.error('Failed to open file:', e);
-        alert('Failed to open file: ' + e.message);
+        showToast('Failed to open file: ' + e.message, 'error');
     }
 }
 
@@ -718,14 +811,14 @@ async function saveFile() {
         });
 
         if (response.ok) {
-            alert('File saved successfully');
+            showToast(`Saved ${filePath}`, 'success');
         } else {
             const error = await response.json();
-            alert('Failed to save file: ' + (error.detail || 'Unknown error'));
+            showToast('Failed to save file: ' + (error.detail || 'Unknown error'), 'error');
         }
     } catch (e) {
         console.error('Failed to save file:', e);
-        alert('Failed to save file: ' + e.message);
+        showToast('Failed to save file: ' + e.message, 'error');
     }
 }
 
@@ -1293,7 +1386,12 @@ async function checkGemmaStatus() {
     try {
         const response = await fetch(`${API_BASE}/health`);
         if (response.ok) {
-            badgeText.textContent = 'Gemma Remediation Active';
+            const data = await response.json();
+            if (data.llm_mode === 'live') {
+                badgeText.textContent = `Gemma AI Live (${data.llm_model || 'gemma'})`;
+            } else {
+                badgeText.textContent = 'Gemma Offline Fallback';
+            }
             badge.classList.add('connected');
         } else {
             badgeText.textContent = 'Gemma Offline';
@@ -1301,6 +1399,93 @@ async function checkGemmaStatus() {
     } catch (e) {
         badgeText.textContent = 'Gemma Offline';
     }
+}
+
+function renderColorDiff(patchDiff) {
+    if (!patchDiff) return '<div class="diff-line">No diff available</div>';
+    return '<div class="diff-viewer">' + patchDiff.split('\n').map(line => {
+        let cls = 'diff-line';
+        if (line.startsWith('+') && !line.startsWith('+++')) cls += ' add';
+        else if (line.startsWith('-') && !line.startsWith('---')) cls += ' del';
+        else if (line.startsWith('@@')) cls += ' hunk';
+        return `<div class="${cls}">${escapeHtml(line)}</div>`;
+    }).join('') + '</div>';
+}
+
+function buildProposalCardHtml(proposal) {
+    const id = escapeHtml(proposal.proposal_id || proposal.id || '');
+    const status = escapeHtml(proposal.status || 'PROPOSED');
+    const showVerify = status === 'APPROVED' || status === 'VERIFIED';
+    return `
+        <div class="proposal-card" style="background: rgba(255,255,255,0.05); padding: 1.5rem; border-radius: 8px; margin-top: 1rem;">
+            <h3>Patch Proposal #${id.slice(0, 8)}</h3>
+            <p><strong>File Path:</strong> <code>${escapeHtml(proposal.file_path || 'N/A')}</code></p>
+            <p><strong>Summary:</strong> ${escapeHtml(proposal.summary || '')}</p>
+            <p><strong>Root Cause:</strong> ${escapeHtml(proposal.root_cause || '')}</p>
+            <p><strong>Security Effect:</strong> ${escapeHtml(proposal.expected_security_effect || '')}</p>
+            
+            <h4 style="margin-top:1rem;">Proposed Diff Patch:</h4>
+            ${renderColorDiff(proposal.patch_diff || '')}
+
+            <div style="margin-top: 1.5rem; display: flex; gap: 1rem; flex-wrap: wrap;">
+                <button class="btn btn-primary" onclick="reviewGemmaFix('${id}', 'approve')">Approve Patch</button>
+                <button class="btn btn-secondary" onclick="reviewGemmaFix('${id}', 'reject')">Reject Patch</button>
+                <button class="btn btn-primary" id="btn-verify-${id}" style="background:#89b4fa; color:#11111b; display:${showVerify ? 'inline-block' : 'none'};" onclick="verifyGemmaFix('${id}')">Run Dual Verification →</button>
+            </div>
+            <div id="proposal-status-${id}" style="margin-top: 1rem; font-weight: bold;">Status: ${status}</div>
+        </div>
+    `;
+}
+
+async function loadProjectRemediations() {
+    const container = document.getElementById('remediation-details');
+    if (!container || !currentProjectId) return;
+    try {
+        const res = await fetch(`${API_BASE}/remediation/project/${currentProjectId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const proposals = data.proposals || [];
+        if (proposals.length === 0) {
+            container.innerHTML = '<div class="empty-state">No patch proposals yet. Click "Propose Patch" on any finding.</div>';
+            return;
+        }
+        container.innerHTML = proposals.map(buildProposalCardHtml).join('');
+    } catch (e) {
+        console.error('Failed to load project remediations:', e);
+    }
+}
+
+async function loadProjectVerifications() {
+    const container = document.getElementById('verification-evidence-list');
+    if (!container || !currentProjectId) return;
+    try {
+        const res = await fetch(`${API_BASE}/remediation/project/${currentProjectId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const verifications = data.verifications || [];
+        if (verifications.length === 0) {
+            container.innerHTML = '';
+            return;
+        }
+        container.innerHTML = verifications.map(buildVerificationCardHtml).join('');
+    } catch (e) {
+        console.error('Failed to load project verifications:', e);
+    }
+}
+
+function buildVerificationCardHtml(data) {
+    const isVerified = data.status === 'VERIFIED';
+    return `
+        <div class="evidence-card" style="background: rgba(255,255,255,0.05); padding: 1.5rem; border-radius: 8px; margin-top: 1rem;">
+            <h3 style="color: ${isVerified ? '#a6e3a1' : '#f38ba8'};">Verification Status: ${escapeHtml(data.status)}</h3>
+            <p><strong>Proposal ID:</strong> ${escapeHtml(data.proposal_id)}</p>
+            <p><strong>Finding ID:</strong> ${escapeHtml(data.finding_id)}</p>
+            <p><strong>Baseline Test:</strong> ${escapeHtml(data.baseline_test_status)}</p>
+            <p><strong>Patched Test:</strong> ${escapeHtml(data.patched_test_status)}</p>
+            <p><strong>Syntax Validation:</strong> ${escapeHtml(data.syntax_status)}</p>
+            <p><strong>Details:</strong> ${escapeHtml(data.details)}</p>
+        </div>
+    `;
 }
 
 async function generateGemmaFix(findingId) {
@@ -1314,39 +1499,20 @@ async function generateGemmaFix(findingId) {
         const res = await fetch(`${API_BASE}/remediation/propose/${findingId}`, { method: 'POST' });
         const data = await res.json();
         if (!res.ok) {
-            container.innerHTML = `<div class="error">Error generating proposal: ${data.detail || 'Unknown error'}</div>`;
+            container.innerHTML = `<div class="error">Error generating proposal: ${escapeHtml(data.detail || 'Unknown error')}</div>`;
             return;
         }
 
         renderRemediationProposal(data);
     } catch (e) {
-        if (container) container.innerHTML = `<div class="error">Network error: ${e.message}</div>`;
+        if (container) container.innerHTML = `<div class="error">Network error: ${escapeHtml(e.message)}</div>`;
     }
 }
 
 function renderRemediationProposal(proposal) {
     const container = document.getElementById('remediation-details');
     if (!container) return;
-
-    container.innerHTML = `
-        <div class="proposal-card" style="background: rgba(255,255,255,0.05); padding: 1.5rem; border-radius: 8px; margin-top: 1rem;">
-            <h3>Patch Proposal #${proposal.proposal_id.slice(0, 8)}</h3>
-            <p><strong>File Path:</strong> <code>${proposal.file_path}</code></p>
-            <p><strong>Summary:</strong> ${proposal.summary}</p>
-            <p><strong>Root Cause:</strong> ${proposal.root_cause}</p>
-            <p><strong>Security Effect:</strong> ${proposal.expected_security_effect}</p>
-            
-            <h4 style="margin-top:1rem;">Proposed Diff Patch:</h4>
-            <pre style="background: #1e1e2e; color: #a6e3a1; padding: 1rem; border-radius: 6px; overflow-x: auto;">${proposal.patch_diff}</pre>
-
-            <div style="margin-top: 1.5rem; display: flex; gap: 1rem;">
-                <button class="btn btn-primary" onclick="reviewGemmaFix('${proposal.proposal_id}', 'approve')">Approve Patch</button>
-                <button class="btn btn-secondary" onclick="reviewGemmaFix('${proposal.proposal_id}', 'reject')">Reject Patch</button>
-                <button class="btn btn-primary" id="btn-verify-${proposal.proposal_id}" style="background:#89b4fa; display:none;" onclick="verifyGemmaFix('${proposal.proposal_id}')">Run Dual Verification →</button>
-            </div>
-            <div id="proposal-status-${proposal.proposal_id}" style="margin-top: 1rem; font-weight: bold;">Status: ${proposal.status}</div>
-        </div>
-    `;
+    container.innerHTML = buildProposalCardHtml(proposal);
 }
 
 async function reviewGemmaFix(proposalId, action) {
@@ -1363,8 +1529,9 @@ async function reviewGemmaFix(proposalId, action) {
         if (action === 'approve' && verifyBtn) {
             verifyBtn.style.display = 'inline-block';
         }
+        showToast(`Proposal ${action === 'approve' ? 'approved' : 'rejected'}`, 'info');
     } catch (e) {
-        alert('Failed to review patch: ' + e.message);
+        showToast('Failed to review patch: ' + e.message, 'error');
     }
 }
 
@@ -1376,23 +1543,12 @@ async function verifyGemmaFix(proposalId) {
     try {
         const res = await fetch(`${API_BASE}/remediation/verify/${proposalId}`, { method: 'POST' });
         const data = await res.json();
-        
         if (container) {
-            const isVerified = data.status === 'VERIFIED';
-            container.innerHTML = `
-                <div class="evidence-card" style="background: rgba(255,255,255,0.05); padding: 1.5rem; border-radius: 8px;">
-                    <h3 style="color: ${isVerified ? '#a6e3a1' : '#f38ba8'};">Verification Status: ${data.status}</h3>
-                    <p><strong>Proposal ID:</strong> ${data.proposal_id}</p>
-                    <p><strong>Finding ID:</strong> ${data.finding_id}</p>
-                    <p><strong>Baseline Test:</strong> ${data.baseline_test_status}</p>
-                    <p><strong>Patched Test:</strong> ${data.patched_test_status}</p>
-                    <p><strong>Syntax Validation:</strong> ${data.syntax_status}</p>
-                    <p><strong>Details:</strong> ${data.details}</p>
-                </div>
-            `;
+            container.innerHTML = buildVerificationCardHtml(data);
         }
+        showToast(`Verification ${data.status}`, data.status === 'VERIFIED' ? 'success' : 'error');
     } catch (e) {
-        if (container) container.innerHTML = `<div class="error">Verification error: ${e.message}</div>`;
+        if (container) container.innerHTML = `<div class="error">Verification error: ${escapeHtml(e.message)}</div>`;
     }
 }
 

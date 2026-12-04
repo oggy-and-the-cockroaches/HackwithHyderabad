@@ -69,6 +69,7 @@
                         <p>Review the health of your application and move from detection to action.</p>
                     </div>
                     <div class="hero-actions">
+                        <button class="btn btn-secondary" id="dashboard-demo-btn">⚡ Load Demo App</button>
                         <button class="btn btn-secondary dashboard-action" data-section="projects">Manage projects</button>
                         <button class="btn btn-primary" id="dashboard-scan-btn">Run a scan <span>→</span></button>
                     </div>
@@ -171,7 +172,13 @@
             <!-- Projects Section -->
             <section id="projects-section" class="section">
                 <div class="card">
-                    <div class="card-heading"><div><h2>Projects</h2></div><button class="text-button danger-button" id="clear-data-btn">Clear all Shipcheck data</button></div>
+                    <div class="card-heading">
+                        <div><h2>Projects</h2></div>
+                        <div style="display:flex; gap:0.75rem; align-items:center;">
+                            <button class="btn btn-sm btn-secondary" id="projects-demo-btn">⚡ Load Sample Vulnerable App</button>
+                            <button class="text-button danger-button" id="clear-data-btn">Clear all Shipcheck data</button>
+                        </div>
+                    </div>
                     <div class="projects-list" id="projects-list">
                         <div class="loading">Loading projects...</div>
                     </div>
@@ -261,8 +268,12 @@
             <section id="findings-section" class="section">
                 <div class="card">
                     <div class="findings-header">
-                        <h2>Security Findings</h2>
+                        <div>
+                            <h2>Security Findings</h2>
+                            <span id="findings-count-label" class="findings-count-label"></span>
+                        </div>
                         <div class="findings-filters">
+                            <input type="search" id="filter-search" class="filter-search" placeholder="Search findings, files, evidence...">
                             <select id="filter-category" class="filter-select">
                                 <option value="all">All Categories</option>
                                 <option value="security">Security</option>
@@ -280,6 +291,13 @@
                                 <option value="medium">Medium</option>
                                 <option value="low">Low</option>
                                 <option value="info">Info</option>
+                            </select>
+                            <select id="filter-status" class="filter-select">
+                                <option value="all">All Statuses</option>
+                                <option value="open">Open</option>
+                                <option value="acknowledged">Acknowledged</option>
+                                <option value="fixed">Fixed</option>
+                                <option value="ignored">Ignored</option>
                             </select>
                         </div>
                     </div>
@@ -486,6 +504,7 @@
         </div>
     </div>
 
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
     <script src="app.js"></script>
 </body>
 </html>

@@ -54,10 +54,15 @@ app.include_router(proxy.router)
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""
+    from backend.services.llm import get_llm
+    llm = get_llm()
+    llm_live = bool(llm and llm.is_configured())
     return {
         "status": "healthy",
         "service": "shipcheck-sentinel",
-        "version": "2.0.0"
+        "version": "2.0.0",
+        "llm_mode": "live" if llm_live else "fallback",
+        "llm_model": getattr(llm, "model_name", "gemma-4-31b-it") if llm else None,
     }
 
 

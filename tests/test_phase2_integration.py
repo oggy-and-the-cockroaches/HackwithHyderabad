@@ -30,15 +30,9 @@ def _isolate_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPCHECK_DB_PATH", db_path)
     db_schema.DATABASE_PATH = db_path
     backend_schema.DATABASE_PATH = db_path
+    monkeypatch.setattr("backend.services.scanner.get_llm", lambda: None)
     db_schema.init_db()
     yield
-    for conn in sqlite3.connect(db_path).execute(
-        "SELECT name FROM sqlite_master WHERE type='table'"
-    ):
-        try:
-            sqlite3.connect(db_path).execute(f"DROP TABLE IF EXISTS {conn[0]}")
-        except Exception:
-            pass
 
 
 def _create_project(tmp_path, files):
